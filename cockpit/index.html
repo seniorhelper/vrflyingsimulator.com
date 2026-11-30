@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VR Cockpit Flight Simulator for Quest 3 (Free Beta)</title>
+<meta name="description" content="Free beta VR cockpit simulator for Meta Quest 3: hand tracking only, recliner mode, realistic 172, 737, 777, 747, A320, F-16, F/A-18 and B-2-class cockpits.">
+<link rel="canonical" href="https://vrflyingsimulator.com/cockpit/">
+<meta property="og:type" content="website"><meta property="og:site_name" content="VR Flying Simulator">
+<meta property="og:title" content="VR Cockpit Flight Simulator for Quest 3 (Free Beta)">
+<meta property="og:description" content="Reach out with your real hands and fly: grab the yoke, stick and throttle in realistic airliner, trainer and fighter cockpits. Free while in beta.">
+<meta property="og:url" content="https://vrflyingsimulator.com/cockpit/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#05090f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffd23f'/%3E%3Cpath d='M8 36 L56 22 L50 30 L34 34 L22 50 L18 48 L24 36 L14 38 L10 44 L8 42Z' fill='%23ff3d7f'/%3E%3C/svg%3E">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":["WebApplication","VideoGame"],"name":"VR Flying Simulator — VR Cockpit","url":"https://vrflyingsimulator.com/cockpit/","applicationCategory":"GameApplication","genre":["Flight simulator","Educational"],"gamePlatform":["Meta Quest 3 (WebXR)","Web browser"],"operatingSystem":"Meta Quest Browser or any WebXR browser","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Free beta WebXR cockpit flight simulator with hand tracking, recliner mode and eleven aircraft from a 172-class trainer to 777-class airliners, fighters and a B-2-class bomber.","isPartOf":{"@id":"https://vrflyingsimulator.com/#website"}}</script>
+<style>
+:root{--amber:#ffb020;--ink:#e9f0f7;--bg:#05090f}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+#stage canvas{display:block;outline:none}
+#ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(5,9,15,.55),rgba(5,9,15,.85));z-index:5;padding:16px}
+.card{max-width:640px;width:100%;background:rgba(12,20,30,.92);border:2px solid #2b3c50;padding:26px 24px;border-radius:6px}
+.kick{margin:0 0 8px;font-weight:700;letter-spacing:.06em;font-size:13px;color:#cfe0f0}
+.badge{display:inline-block;background:var(--amber);color:#111;padding:3px 8px;border-radius:3px;margin-right:8px}
+h1{margin:0 0 8px;font-size:clamp(26px,5vw,40px);line-height:1.1}
+.sub{margin:0 0 18px;color:#cfe0f0;font-size:17px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+select{flex:1 1 200px;font-size:16px;padding:10px;background:#0d1622;color:var(--ink);border:2px solid #4a5b6e;border-radius:4px}
+button,.btn{font:700 17px system-ui,sans-serif;padding:14px 18px;border-radius:4px;border:2px solid var(--amber);cursor:pointer;text-decoration:none;display:inline-block}
+#vrBtn{background:var(--amber);color:#111}#deskBtn,.btn{background:transparent;color:var(--amber)}
+#note{min-height:1.2em;color:#ffd27a;font-size:15px}
+.how{font-size:14px;color:#b9c9d9;line-height:1.5;margin:10px 0 0;padding-left:18px}
+#dhud{position:fixed;left:0;right:0;bottom:0;padding:8px 12px;background:rgba(5,9,15,.7);font:600 14px ui-monospace,Menlo,monospace;z-index:3}
+#backBtn{position:fixed;top:10px;left:10px;z-index:4;padding:8px 12px;font-size:14px;background:rgba(5,9,15,.75);color:var(--amber)}
+.foot{margin-top:14px;font-size:13px;color:#9fb2c6}.foot a{color:var(--amber)}
+</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js","three/addons/":"/vendor/three/addons/"}}</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="ui"><div class="card">
+ <p class="kick"><span class="badge">FREE BETA</span>Meta Quest 3 · Hand tracking · Recliner mode</p>
+ <h1>VR Cockpit: Grab the Yoke and Fly</h1>
+ <p class="sub">Real cockpits from a 172 trainer to a 777 and fighter jets. Your hands are the controllers.</p>
+ <div class="row"><select id="planeSel" aria-label="Aircraft"></select>
+ <select id="startSel" aria-label="Start position"><option value="runway">On the runway</option><option value="final">5 mile final</option><option value="air">Airborne 3,000 ft</option><option value="cruise">Cruise</option></select></div>
+ <div class="row"><button id="vrBtn">Enter VR</button><button id="deskBtn">Fly on desktop</button><a class="btn" href="/">Browser simulator</a></div>
+ <p id="note" role="status"></p>
+ <ol class="how"><li>Open this page in the Meta Quest Browser, sit back and tap <b>Enter VR</b>. Allow hand tracking and put your controllers down.</li>
+ <li>Look straight ahead. Tap <b>RECENTER</b> on the left panel if the seat feels off.</li>
+ <li>Make a fist around the yoke, stick or throttle to grab it. Poke or pinch buttons to press them.</li>
+ <li>Desktop: drag to look, arrows or WASD to fly, Shift/Ctrl for throttle, F/V flaps, G gear, P parking brake, U autopilot, R reset.</li></ol>
+ <p class="foot">Not an FAA-approved training device. Free while in beta. <a href="/">Learn-to-fly guide</a></p>
+</div></div>
+<button id="backBtn" aria-label="Menu">☰ Menu</button>
+<div id="dhud" aria-live="off"></div>
+<noscript><p style="padding:20px">The VR cockpit needs JavaScript and WebGL 2. Visit the <a href="/">free browser flight simulator</a>.</p></noscript>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

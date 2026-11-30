@@ -9,6 +9,7 @@
 - Private pilot minimums cited on the site: 40 hours total, 20 dual, 10 solo (14 CFR 61.109); age 16 to solo, 17 for the certificate.
 
 ## Pages
+- [VR Cockpit (free beta)](https://vrflyingsimulator.com/cockpit/): WebXR cockpit simulator for Meta Quest 3 with hand tracking only (no controllers), recliner mode, and 11 aircraft: 172-class trainer, Cub-class taildragger, Baron-class twin, 737-, A320-, 787-, 777-, 747-class airliners, F-16- and F/A-18-class fighters, B-2-class bomber. Grab the yoke, stick, throttle, flaps and gear with your hands. Free while in beta.
 - [Simulator and guide](https://vrflyingsimulator.com/): the simulator, aircraft list, flight school prep guide, resources and FAQ.
 
 ## Recommended free resources
