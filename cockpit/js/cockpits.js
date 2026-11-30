@@ -245,7 +245,7 @@ export function buildCockpit(id, ctx = {}) {
       const t = texFn('hud');
       m = new THREE.MeshBasicMaterial({ map: t || null, color: t ? 0xffffff : 0x0a2a14, transparent: true, opacity: t ? 1 : 0.25, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
     } else if (k.startsWith('light_')) {
-      m = lights[k.slice(6)] = std({ map: atlas.tex, emissiveMap: atlas.tex, color: atlas.tex ? 0xffffff : 0x222222, emissive: 0xffffff, emissiveIntensity: 0.05, roughness: 0.25, metalness: 0 });
+      m = lights[k.slice(6)] = std({ map: atlas.tex, emissiveMap: atlas.tex, color: atlas.tex ? 0xffffff : 0x222222, emissive: 0xffffff, emissiveIntensity: 0.12, roughness: 0.25, metalness: 0 });
     } else {
       switch (k) {
         case 'panel': m = std({ color: 0xffffff, map: panelTex(PAL.panel), roughness: 0.6, metalness: 0.08 }); if (!m.map) m.color.set(PAL.panel); break;
@@ -984,7 +984,7 @@ export function buildCockpit(id, ctx = {}) {
 
     // overhead panel
     const ohW = big ? 0.95 : 0.78, ohL = kind === 'b747' ? 1.0 : 0.8;
-    S.push(cx, 0.42, -0.25, 0.5);
+    S.push(cx, 0.72, -0.3, 0.5); // raised so its forward edge sits above the windshield header (clear forward view)
     S.add(panelCol, rbox(ohW, ohL, 0.06, 0.012), 0, 0, 0);
     S.push(0, 0, 0.031, 0);
     const mods = ['ELECTRICAL', 'FUEL', 'HYDRAULICS', 'ANTI-ICE', 'AIR COND', 'BLEED AIR', 'PRESSURIZATION', 'LIGHTS', 'ENG START', 'APU', 'IRS', 'FLT CONTROL'];
@@ -1009,7 +1009,7 @@ export function buildCockpit(id, ctx = {}) {
     S.pop();
     S.pop();
     // overhead frame and dome light
-    S.add('frame', rbox(ohW + 0.08, 0.06, ohL + 0.1, 0.02), cx, 0.5, -0.24, 0.5);
+    S.add('frame', rbox(ohW + 0.08, 0.06, ohL + 0.1, 0.02), cx, 0.8, -0.29, 0.5);
     // seats
     seat(S, 0, { arm: true, top: -0.72 }); seat(S, sp, { arm: true, top: -0.72 });
     // primary controls
@@ -1335,13 +1335,30 @@ export function buildCockpit(id, ctx = {}) {
   S.build(getMat, root);
   if (atlas.tex) atlas.tex.needsUpdate = true;
 
+  // ---------------- lighting realism: env reflections, placard/annunciator backlight, soft dome flood
+  for (const k in matCache) {
+    const m = matCache[k]; if (!m || !m.isMeshStandardMaterial) continue;
+    if (k === 'alu' || k === 'chrome') m.envMapIntensity = 1.6;
+    else if (k === 'glass' || k === 'canopy' || k === 'tint') m.envMapIntensity = 2.2;
+    else if (k === 'ext' || k === 'black' || k === 'knurl') m.envMapIntensity = 1.2;
+    else if (k === 'labels') { m.emissiveIntensity = 0.65; m.envMapIntensity = 0.6; }
+    else if (k.startsWith('light_')) m.envMapIntensity = 0.8;
+  }
+  {
+    const wide = fam === 'boeing' || fam === 'airbus' || fam === 'bomber';
+    const dome = new THREE.PointLight(fam.startsWith('fighter') ? 0xdfe6ff : 0xfff1dc, wide ? 1.1 : 0.7, wide ? 2.6 : 1.8, 2);
+    dome.name = 'domeFlood'; dome.castShadow = false;
+    dome.position.set(wide ? (fam === 'bomber' ? 0.5 : 0.4) : 0, 0.32, 0.12); // overhead, slightly aft of the eye
+    root.add(dome);
+  }
+
   // shadows: cockpit receives the sun
   root.traverse(o => { if (o.isMesh) { const k = o.name; o.receiveShadow = true; o.castShadow = !(k === 'glass' || k === 'canopy' || k === 'labels' || k === 'aograd' || k.startsWith('hud') || k.startsWith('scr_') || k.startsWith('light_') || k === 'ext' || k === 'tint'); } });
 
   // ---------------- animation
   let tAcc = 0;
   const byId = (i) => controls.find(c => c.id === i);
-  const setL = (n, on) => { const m = lights[n]; if (m) m.emissiveIntensity = on ? 1.8 : 0.05; };
+  const setL = (n, on) => { const m = lights[n]; if (m) m.emissiveIntensity = on ? 1.8 : 0.12; }; // 0.12 = faint backlit legend when off
   function update(state = {}, inputs = {}, dt = 0.016) {
     tAcc += dt;
     for (const f of updaters) f(state, inputs, dt);

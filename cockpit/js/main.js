@@ -46,6 +46,9 @@ function env() {
 
 function load(newId, newStart) {
   id = newId || id; startId = newStart || startId;
+  release('left'); release('right'); grabs.left = grabs.right = null;
+  pokeLatch.left.clear(); pokeLatch.right.clear();
+  if (pilot && pilot.hands) for (const k of ['left', 'right']) if (pilot.hands[k]) pilot.hands[k]._wasGrab = false;
   if (cockpit) { aircraft.remove(cockpit.group); disposeTree(cockpit.group); }
   if (pilot) pilot.group.parent && pilot.group.parent.remove(pilot.group);
   flight = createFlight(id);
@@ -60,7 +63,7 @@ function load(newId, newStart) {
   aircraft.add(cockpit.group);
   cockpit.group.add(camRig);
   controlsById = {};
-  for (const c of cockpit.controls) controlsById[c.id] = c;
+  for (const c of cockpit.controls) { controlsById[c.id] = c; if (!Array.isArray(c.grabPoints)) c.grabPoints = []; if (typeof c.setValue !== 'function') c.setValue = () => {}; }
   if (!pilot) pilot = createPilot({ THREE, renderer, scene });
   pilot.setOutfit(id);
   cockpit.group.add(pilot.group);
@@ -116,14 +119,48 @@ const menu = (() => {
   const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), mat);
   mesh.name = 'vrMenu';
-  return { cv, ctx: cv.getContext('2d'), tex, mesh, W, H, buttons: [], open: true };
+  return { cv, ctx: cv.getContext('2d'), tex, mesh, W, H, buttons: [], open: true, xrOpen: false, palmT: 0, palmLatch: false };
 })();
+// wrist menu (XR): hidden until the left wrist is tapped (or left palm shown to the eye for 1 s)
+function setWristMenu(open) {
+  menu.xrOpen = open; menu.mesh.visible = open; menu.open = true;
+  pokeLatch.left.delete('menu'); pokeLatch.right.delete('menu');
+  if (open) { placeWristMenu(); drawMenu(); }
+  click();
+}
+const _wp = new THREE.Vector3(), _pn = new THREE.Vector3();
+function placeWristMenu() {
+  const L = pilot && pilot.hands && pilot.hands.left;
+  const w = L && (L.wrist || L.palm);
+  if (!w) return;
+  menu.mesh.position.copy(w); menu.mesh.position.y += 0.12;
+  menu.mesh.lookAt(0, 0, 0);                        // cockpit-local origin = eye
+  menu.mesh.updateMatrix();
+}
+function wristMenuTick(dt) {
+  const L = pilot && pilot.hands && pilot.hands.left;
+  if (pilot.hands.left && pilot.hands.left.wristTap) setWristMenu(!menu.xrOpen);
+  // fallback: left palm facing the eye, hand raised, held 1 s
+  let facing = false;
+  if (L && L.visible && L.palmNormal && (L.palm || L.wrist)) {
+    _wp.copy(L.palm || L.wrist);
+    _pn.copy(_wp).negate().normalize();             // direction hand -> eye
+    const raised = _wp.y > -0.25;
+    facing = raised && L.palmNormal.dot(_pn) > 0.7;
+  }
+  if (facing) {
+    menu.palmT += dt;
+    if (menu.palmT >= 1 && !menu.palmLatch) { menu.palmLatch = true; setWristMenu(!menu.xrOpen); }
+  } else { menu.palmT = 0; menu.palmLatch = false; }
+  if (menu.xrOpen) placeWristMenu();
+}
 function placeMenu() {
   const f = FAMILY[id] || 'ga_single';
   // floats on the left, angled toward the pilot, clear of the main controls
   const p = /fighter/.test(f) ? [-0.42, -0.08, -0.28] : [-0.50, -0.02, -0.38];
   menu.mesh.position.set(...p);
   menu.mesh.rotation.set(-0.15, 0.85, 0);
+  menu.mesh.visible = !(renderer.xr && renderer.xr.isPresenting) || menu.xrOpen;
 }
 function drawMenu() {
   const { ctx, cv } = menu; const B = menu.buttons = [];
@@ -140,7 +177,10 @@ function drawMenu() {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     B.push({ x, y, w, h, act });
   };
-  btn(cv.width - 190, 12, 170, 46, menu.open ? 'HIDE' : 'SHOW', false, () => { menu.open = !menu.open; drawMenu(); });
+  btn(cv.width - 190, 12, 170, 46, 'CLOSE', false, () => {
+    if (renderer.xr.isPresenting) setWristMenu(false);
+    else { menu.open = !menu.open; drawMenu(); }
+  });
   if (menu.open) {
     const short = { c172: '172', cub: 'Cub', baron: 'Baron', b737: '737', a320: 'A320', b787: '787', b777: '777', b747: '747', f16: 'F-16', f18: 'F/A-18', b2: 'B-2' };
     IDS.forEach((p, i) => btn(22 + (i % 6) * 164, 76 + Math.floor(i / 6) * 70, 150, 58, short[p], p === id, () => load(p)));
@@ -180,7 +220,7 @@ function nearestControl(p, kinds, slack) {
   let best = null, bd = 1e9;
   for (const c of cockpit.controls) {
     if (!kinds.has(c.kind)) continue;
-    for (const g of c.grabPoints) {
+    for (const g of (c.grabPoints || [])) {
       const d = g.distanceTo(p);
       if (d < (c.grabRadius || 0.06) * slack && d < bd) { bd = d; best = c; }
     }
@@ -196,14 +236,16 @@ function handleHand(side, h, dt) {
   if (g) {
     if (!grabbing) { release(side); return; }
     const c = g.control;
+    if (typeof c.valueFromLocal !== 'function') { release(side); return; }
     let v = c.valueFromLocal(h.palm, g.start, g.v0);
+    if (c.kind === 'knob' && typeof v !== 'number') v = +v || 0;
     if (c.kind === 'yoke' && grabs.left && grabs.right && grabs.left.control === c && grabs.right.control === c) {
       // two hands on the yoke: average both hands' requests
       const o = side === 'left' ? grabs.right : grabs.left;
       if (o.last) v = { pitch: (v.pitch + o.last.pitch) / 2, roll: (v.roll + o.last.roll) / 2 };
     }
     g.last = cloneVal(v);
-    c.setValue(v); c.value = v;
+    c.value = v; safeSet(c, v);
     applyControl(c);
   } else if (h.grip || h.pinch) {
     if (!h._wasGrab) {
@@ -216,10 +258,10 @@ function handleHand(side, h, dt) {
   for (const c of cockpit.controls) {
     if (c.kind !== 'button' && c.kind !== 'toggle') continue;
     let near = false;
-    for (const gp of c.grabPoints) if (gp.distanceTo(h.indexTip) < (c.grabRadius || 0.025)) near = true;
+    for (const gp of (c.grabPoints || [])) if (gp.distanceTo(h.indexTip) < (c.grabRadius || 0.025)) near = true;
     if (near && !pokeLatch[side].has(c.id)) {
       pokeLatch[side].add(c.id);
-      c.value = !c.value; c.setValue(c.value); applyControl(c); click(); buzz(side);
+      c.value = !c.value; safeSet(c, c.value); applyControl(c); click(); buzz(side);
     } else if (!near) pokeLatch[side].delete(c.id);
   }
   menuPoke(h.indexTip, side);
@@ -232,9 +274,10 @@ function release(side) {
   if (c.detents && c.detents.length && typeof c.value === 'number') {
     let best = c.detents[0];
     for (const d of c.detents) if (Math.abs(d - c.value) < Math.abs(best - c.value)) best = d;
-    c.value = best; c.setValue(best); applyControl(c); click();
+    c.value = best; safeSet(c, best); applyControl(c); click();
   }
 }
+function safeSet(c, v) { if (c && typeof c.setValue === 'function') { try { c.setValue(v); } catch (e) {} } }
 function applyControl(c) {
   const I = flight.inputs, v = c.value, n = flight.spec.engines || 1;
   if (c.kind === 'yoke' || c.kind === 'stick' || c.id === 'yoke' || c.id === 'stick') {
@@ -242,11 +285,11 @@ function applyControl(c) {
   } else if (c.id === 'throttle') { for (let i = 0; i < n; i++) I.throttle[i] = clamp(v, 0, 1); }
   else if (/^throttle\d$/.test(c.id)) { const i = +c.id.slice(8) - 1; if (i < n) I.throttle[i] = clamp(v, 0, 1); }
   else if (c.id === 'flaps') I.flaps = clamp(v, 0, 1);
-  else if (c.id === 'gear') { I.gear = (v === true || v >= 0.5) ? 1 : 0; if (flight.state.onGround && !I.gear) { I.gear = 1; c.value = gearCtlVal(1); c.setValue(c.value); say('Gear stays down on the ground (squat switch).', 3); } }
+  else if (c.id === 'gear') { I.gear = (v === true || v >= 0.5) ? 1 : 0; if (flight.state.onGround && !I.gear) { I.gear = 1; c.value = gearCtlVal(1); safeSet(c, c.value); say('Gear stays down on the ground (squat switch).', 3); } }
   else if (c.id === 'speedbrake') I.speedbrake = clamp(+v, 0, 1);
   else if (c.id === 'parkbrake') I.parkBrake = !!v;
   else if (c.id === 'ap') { I.ap = !!v; say(I.ap ? 'Autopilot engaged: holding altitude, heading and speed.' : 'Autopilot disconnected. You have control.', 3); }
-  else if (c.id === 'trim') I.trim = clamp(+v, -1, 1);
+  else if (c.id === 'trim' || (c.kind === 'knob' && /trim/.test(c.id))) I.trim = clamp(+v || 0, -1, 1);
 }
 function gearCtlVal(down) { const c = controlsById.gear; if (!c) return down; return typeof c.value === 'boolean' ? !!down : down; }
 function syncControlsFromInputs() {
@@ -261,6 +304,7 @@ function syncControlsFromInputs() {
     else if (c.id === 'parkbrake') v = !!I.parkBrake;
     else if (c.id === 'ap') v = !!I.ap;
     else if (c.id === 'speedbrake') v = I.speedbrake || 0;
+    else if (c.id === 'trim' || (c.kind === 'knob' && /trim/.test(c.id))) v = I.trim || 0;
     if (v !== undefined) { c.value = v; try { c.setValue(v); } catch (e) {} }
   }
 }
@@ -272,7 +316,7 @@ function springBack(dt) {
     if (desktopDrive) continue;
     const k = Math.min(1, dt * 2.5);
     c.value = { pitch: (c.value?.pitch || 0) * (1 - k), roll: (c.value?.roll || 0) * (1 - k) };
-    c.setValue(c.value); applyControl(c);
+    safeSet(c, c.value); applyControl(c);
   }
 }
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -407,8 +451,9 @@ async function enterVR() {
   await renderer.xr.setSession(session);
   needRecenter = true;
   $('ui').hidden = true;
-  session.addEventListener('end', () => { $('ui').hidden = false; camRig.position.set(0, 0, 0); camRig.quaternion.identity(); });
-  say('Welcome aboard. Sit back, look straight ahead and press RECENTER if the seat feels off. ' + firstTip(), 10);
+  session.addEventListener('end', () => { menu.xrOpen = false; placeMenu(); menu.mesh.visible = true; $('ui').hidden = false; camRig.position.set(0, 0, 0); camRig.quaternion.identity(); });
+  menu.xrOpen = false; menu.mesh.visible = false; menu.palmT = 0;
+  say('Welcome aboard. Tap your left wrist for the menu. Sit back, look straight ahead and press RECENTER if the seat feels off. ' + firstTip(), 10);
 }
 window.__vrf = { enterVR, load, get flight() { return flight; }, get cockpit() { return cockpit; }, get pilot() { return pilot; }, camera, camRig, renderer, scene, recenter };
 
@@ -427,7 +472,9 @@ function frame(t, xrFrame) {
     pilot.update(xrFrame, renderer.xr.getReferenceSpace(), rigToCockpit);
     handleHand('left', pilot.hands.left, dt);
     handleHand('right', pilot.hands.right, dt);
+    wristMenuTick(dt);
   } else {
+    if (!menu.mesh.visible || menu.xrOpen) { menu.xrOpen = false; placeMenu(); menu.mesh.visible = true; }
     camera.position.set(0, 0, 0);
     camera.rotation.set(desktopPitch * Math.PI / 180, desktopYaw * Math.PI / 180, 0, 'YXZ');
     desktopInput(dt);

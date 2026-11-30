@@ -164,9 +164,20 @@ export function createPilot(ctx) {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x, n = WN[(y % 256) * 256 + (x % 256)];
-        let hh = isLeather ? n : weaveHeight(x, y, kind) * 0.7 + n * 0.3;
+        const yarn = WN[((y * 7 + 13) % 256) * 256 + ((x * 5 + 29) % 256)]; // fine slub/yarn variation
+        let hh = isLeather ? n : weaveHeight(x, y, kind) * 0.62 + n * 0.22 + yarn * 0.16;
         let r = tint[0], g = tint[1], b = tint[2];
-        const shade = isLeather ? 0.9 + 0.14 * n : 0.88 + 0.14 * hh + (n - 0.5) * 0.08;
+        let shade = isLeather ? 0.9 + 0.14 * n : 0.86 + 0.16 * hh + (n - 0.5) * 0.08 + (yarn - 0.5) * 0.05;
+        // stitched seam along the texture edge (u wraps -> runs down the sleeve/panel)
+        const sx = Math.min(x, w - 1 - x);
+        if (sx < 4) { hh -= 0.35 * (1 - sx / 4); shade *= 0.8 + 0.05 * sx; }
+        else if (sx >= 5 && sx < 7 && (y % 10) < 6) { hh += 0.45; shade *= isLeather ? 1.25 : 1.12; } // topstitch
+        // hemmed, double-stitched cuff on sleeve textures
+        if (bands) {
+          const vm = y / h * lenM;
+          if (vm < 0.0025) { hh -= 0.3; shade *= 0.78; }
+          else if ((Math.abs(vm - 0.006) < 0.0007 || Math.abs(vm - 0.0095) < 0.0007) && (x % 8) < 5) { hh += 0.45; shade *= 1.12; }
+        }
         if (bands) {
           const band = bands(y / h * lenM, x / w);
           if (band) { r = band[0]; g = band[1]; b = band[2]; hh += band[3] || 0; }
@@ -183,7 +194,13 @@ export function createPilot(ctx) {
   }
   function fabricMat(tint, kind, rough, rep = 3, bands = null, lenM = 0.22) {
     const t = fabricTex(tint, kind, bands ? 128 : 256, bands ? 512 : 256, rep, bands, lenM);
-    const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.6, 0.6), roughness: rough, metalness: 0 });
+    const Mat = THREE.MeshPhysicalMaterial || THREE.MeshStandardMaterial;
+    const m = new Mat({ color: 0xffffff, map: t.map, normalMap: t.normalMap, normalScale: new THREE.Vector2(0.75, 0.75), roughness: rough, metalness: 0 });
+    if ('sheen' in m) { // subtle cloth sheen (leather jacket gets a tighter, lower one)
+      const lth = kind === 'leather';
+      m.sheen = lth ? 0.15 : 0.35; m.sheenRoughness = lth ? 0.45 : 0.75;
+      m.sheenColor = new THREE.Color().setRGB(Math.min(1, tint[0] / 160), Math.min(1, tint[1] / 160), Math.min(1, tint[2] / 160));
+    }
     disposables.push(m);
     return m;
   }
@@ -306,12 +323,48 @@ export function createPilot(ctx) {
     return { palm, gaunt, strap };
   });
 
+  /* ---------- pilot wristwatch on the left glove cuff (wrist-tap target) ---------- */
+  let faceTex = null;
+  if (typeof document !== 'undefined' && document.createElement) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext && c.getContext('2d');
+    if (g) {
+      const gr = g.createRadialGradient(64, 64, 8, 64, 64, 64); gr.addColorStop(0, '#0f3a1c'); gr.addColorStop(1, '#03140a');
+      g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = '#6dff9a'; g.lineCap = 'round';
+      for (let k = 0; k < 12; k++) {
+        const a = k * Math.PI / 6, r0 = k % 3 ? 50 : 42;
+        g.lineWidth = k % 3 ? 3 : 6; g.beginPath(); g.moveTo(64 + Math.sin(a) * r0, 64 - Math.cos(a) * r0); g.lineTo(64 + Math.sin(a) * 58, 64 - Math.cos(a) * 58); g.stroke();
+      }
+      g.lineWidth = 6; g.beginPath(); g.moveTo(64, 64); g.lineTo(64 + 26, 64 - 15); g.stroke();
+      g.lineWidth = 4; g.beginPath(); g.moveTo(64, 64); g.lineTo(64 - 12, 64 - 40); g.stroke();
+      g.fillStyle = '#6dff9a'; g.beginPath(); g.arc(64, 64, 5, 0, Math.PI * 2); g.fill();
+      faceTex = new THREE.CanvasTexture(c); faceTex.colorSpace = THREE.SRGBColorSpace; faceTex.anisotropy = aniso; disposables.push(faceTex);
+    }
+  }
+  const watchCaseMat = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.38, metalness: 0.6 });
+  const watchBezelMat = new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.22, metalness: 1 });
+  const watchFaceMat = new THREE.MeshStandardMaterial({
+    color: faceTex ? 0xffffff : 0x0a2a14, map: faceTex, emissive: 0x6dff9a, emissiveMap: faceTex, emissiveIntensity: faceTex ? 0.9 : 0.35, roughness: 0.15, metalness: 0,
+  });
+  const wCaseGeo = new THREE.CylinderGeometry(0.0145, 0.0155, 0.009, 24);
+  const wBezelGeo = new THREE.TorusGeometry(0.0138, 0.0018, 8, 32); wBezelGeo.rotateX(Math.PI / 2); wBezelGeo.translate(0, 0.0046, 0);
+  const wFaceGeo = new THREE.CircleGeometry(0.0122, 32); wFaceGeo.rotateX(-Math.PI / 2); wFaceGeo.translate(0, 0.0047, 0);
+  const wLugGeo = new THREE.BoxGeometry(0.009, 0.006, 0.034);
+  const wCrownGeo = new THREE.CylinderGeometry(0.0022, 0.0022, 0.004, 10); wCrownGeo.rotateZ(Math.PI / 2); wCrownGeo.translate(0.0165, 0, 0);
+  disposables.push(watchCaseMat, watchBezelMat, watchFaceMat, wCaseGeo, wBezelGeo, wFaceGeo, wLugGeo, wCrownGeo);
+  const watch = new THREE.Group(); watch.name = 'pilot-watch-L';
+  watch.add(new THREE.Mesh(wCaseGeo, watchCaseMat), new THREE.Mesh(wLugGeo, watchCaseMat), new THREE.Mesh(wBezelGeo, watchBezelMat), new THREE.Mesh(wFaceGeo, watchFaceMat), new THREE.Mesh(wCrownGeo, watchBezelMat));
+  watch.matrixAutoUpdate = false; watch.visible = false;
+  watch.traverse((o) => { o.frustumCulled = false; });
+  handRoot.add(watch);
+
   /* ---------- hand state ---------- */
   function makeHand(side) {
     return {
       side, visible: false, tracked: false,
       indexTip: new V3(), thumbTip: new V3(), palm: new V3(), palmNormal: new V3(0, -1, 0), wrist: new V3(),
-      pinch: false, pinchStrength: 0, grip: false, gripStrength: 0,
+      pinch: false, pinchStrength: 0, grip: false, gripStrength: 0, wristTap: false,
       joints: Array.from({ length: 25 }, () => new V3()),
       radii: new Float32Array(DEFAULT_RADII),
       lastSeen: -1e9, _spaces: null, _handObj: null,
@@ -345,7 +398,14 @@ export function createPilot(ctx) {
     h.grip = h.grip ? gd < 0.095 : gd < 0.075;
   }
 
+  const EYE_CLEAR2 = 0.18 * 0.18;
+  function nearEye(p, r) { // true if a part would come within 0.18 m of the eye
+    const ex = headValid ? _head.x : 0, ey = headValid ? _head.y : 0, ez = headValid ? _head.z : 0;
+    const d = Math.sqrt((p.x - ex) ** 2 + (p.y - ey) ** 2 + (p.z - ez) ** 2) - (r || 0);
+    return d * Math.abs(d) < EYE_CLEAR2;
+  }
   function setSeg(mesh, idx, from, to, rx, rz) {
+    if (nearEye(from, rx) || nearEye(to, rx)) { mesh.setMatrixAt(idx, _zero); return; }
     _d.subVectors(to, from);
     const len = _d.length();
     if (len < 1e-5) { mesh.setMatrixAt(idx, _zero); return; }
@@ -355,7 +415,7 @@ export function createPilot(ctx) {
     _m.compose(from, _q, _s);
     mesh.setMatrixAt(idx, _m);
   }
-  function setBall(mesh, idx, p, r) { _q.identity(); _s.setScalar(r); _m.compose(p, _q, _s); mesh.setMatrixAt(idx, _m); }
+  function setBall(mesh, idx, p, r) { if (nearEye(p, r)) { mesh.setMatrixAt(idx, _zero); return; } _q.identity(); _s.setScalar(r); _m.compose(p, _q, _s); mesh.setMatrixAt(idx, _m); }
 
   function renderHand(h, hi) {
     const ph = perHand[hi];
@@ -364,6 +424,7 @@ export function createPilot(ctx) {
       for (let k = 0; k < BALLS.length; k++) ballMesh.setMatrixAt(hi * BALLS.length + k, _zero);
       foreMesh.setMatrixAt(hi, _zero); upperMesh.setMatrixAt(hi, _zero); elbowMesh.setMatrixAt(hi * 2, _zero); elbowMesh.setMatrixAt(hi * 2 + 1, _zero);
       ph.palm.visible = ph.gaunt.visible = ph.strap.visible = false;
+      if (hi === 0) watch.visible = false;
       return;
     }
     const J = h.joints, R = h.radii;
@@ -383,7 +444,7 @@ export function createPilot(ctx) {
     if (_Z.dot(h.palmNormal) > 0) { _X.negate(); _Z.negate(); } // Z = back of hand
     _P.copy(J[0]).add(J[11]).multiplyScalar(0.5).addScaledVector(_Y, 0.004).addScaledVector(_Z, 0.002);
     ph.palm.matrix.makeBasis(_X, _Y, _Z).scale(_s.set(pw, plen * 1.08, 0.034)).setPosition(_P);
-    ph.palm.matrixWorldNeedsUpdate = true; ph.palm.visible = true;
+    ph.palm.matrixWorldNeedsUpdate = true; ph.palm.visible = !nearEye(_P, 0.06);
 
     // arm IK: shoulder anchored to the eye point (follows half of head translation)
     const sx = h.side === 'left' ? -1 : 1;
@@ -419,10 +480,33 @@ export function createPilot(ctx) {
     ph.gaunt.matrix.makeBasis(_X, _Y, _Z).scale(_s.set(1.12, 1, 0.82)).setPosition(W);
     ph.strap.matrix.copy(ph.gaunt.matrix);
     ph.gaunt.matrixWorldNeedsUpdate = ph.strap.matrixWorldNeedsUpdate = true;
-    ph.gaunt.visible = ph.strap.visible = true;
+    ph.gaunt.visible = ph.strap.visible = !nearEye(W, 0.05);
+    if (hi === 0) {
+      // watch sits on the back of the left cuff: local Y = back of wrist, X across, Z along forearm
+      _d.crossVectors(_X, _Z);
+      watch.matrix.makeBasis(_X, _Z, _d); // right-handed: local Z = X x Z
+      _P.copy(W).addScaledVector(_Z, 0.0355).addScaledVector(_Y, 0.002);
+      watch.matrix.setPosition(_P);
+      watch.matrixWorldNeedsUpdate = true; watch.visible = !nearEye(_P, 0.02);
+    }
+  }
+
+  // WRIST TAP: right index tip to the back of the left wrist (rising edge, hysteresis + cooldown)
+  const TAP_ON = 0.035, TAP_OFF = 0.07, TAP_COOLDOWN = 0.6, WRIST_TOP = 0.03;
+  let tapArmed = true, lastTapT = -1e9;
+  const _wt = new V3();
+  function detectWristTap() {
+    const L = hands.left, R = hands.right;
+    L.wristTap = false; R.wristTap = false;
+    if (!L.visible || !R.visible) return;
+    _wt.copy(L.wrist).addScaledVector(L.palmNormal, -WRIST_TOP); // palmNormal points out of the palm -> negate for back of wrist
+    const d = R.indexTip.distanceTo(_wt), t = nowS();
+    if (!tapArmed) { if (d > TAP_OFF) tapArmed = true; return; }
+    if (d < TAP_ON && t - lastTapT >= TAP_COOLDOWN) { L.wristTap = true; tapArmed = false; lastTapT = t; }
   }
 
   function renderAll() {
+    detectWristTap();
     renderHand(hands.left, 0); renderHand(hands.right, 1);
     for (const m of [segMesh, ballMesh, foreMesh, upperMesh, elbowMesh]) m.instanceMatrix.needsUpdate = true;
   }

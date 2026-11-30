@@ -330,12 +330,17 @@ export function createWorld(ctx) {
 	sun.castShadow = true;
 	sun.shadow.mapSize.set(2048, 2048);
 	const sc = sun.shadow.camera;
-	sc.left = -12; sc.right = 12; sc.top = 12; sc.bottom = -12; sc.near = 1; sc.far = 140;
-	sun.shadow.bias = -0.0004;
-	sun.shadow.normalBias = 0.02;
+	sc.left = -3; sc.right = 3; sc.top = 3; sc.bottom = -3; sc.near = 0.5; sc.far = 120; // tight +-3 m box around the head
+	sc.updateProjectionMatrix();
+	sun.shadow.bias = -0.0002;
+	sun.shadow.normalBias = 0.035; // pushes lookups along the normal: no acne on flat cockpit panels
 	root.add(sun); root.add(sun.target);
 	const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x4a5a32, 0.5);
 	root.add(hemi);
+	// moonlight: soft cool fill at night (no shadow), fixed high in the sky
+	const moon = new THREE.DirectionalLight(0x9fb4e0, 0);
+	moon.position.set(-0.45, 0.8, 0.4).multiplyScalar(100);
+	root.add(moon); root.add(moon.target);
 
 	// ---------------------------------------------------------------- fog
 	const fog = new THREE.FogExp2(0xb8c8d8, 6e-5);
@@ -745,7 +750,7 @@ void main(){
 	vec4 mv = modelViewMatrix * vec4(position, 1.0);
 	gl_Position = projectionMatrix * mv;
 	float d = -mv.z;
-	gl_PointSize = clamp(uWorldSize * uScale / max(d, 0.1), uMinPx, 64.0);
+	gl_PointSize = clamp(uWorldSize * uScale / max(d, 0.1), uMinPx, 96.0);
 	vC = color * uIntensity;
 	float fd = uFogD * d * 0.45;
 	vF = exp(-fd * fd);
@@ -795,7 +800,7 @@ void main(){
 	staticLightsGeo.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
 	staticLightsGeo.setAttribute('color', new THREE.Float32BufferAttribute(lc, 3));
 	staticLightsGeo.computeBoundingSphere();
-	const staticLightsMat = lightMaterial(2.5, 1.0);
+	const staticLightsMat = lightMaterial(3.6, 1.8);
 	const staticLights = new THREE.Points(staticLightsGeo, staticLightsMat);
 	staticLights.frustumCulled = false; staticLights.renderOrder = 5; staticLights.name = 'airfieldLights';
 	root.add(staticLights);
@@ -810,7 +815,7 @@ void main(){
 	dynGeo.setAttribute('position', new THREE.BufferAttribute(dynPos, 3));
 	dynGeo.setAttribute('color', new THREE.BufferAttribute(dynCol, 3));
 	dynGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 5000);
-	const dynMat = lightMaterial(3.0, 1.6);
+	const dynMat = lightMaterial(4.2, 2.4);
 	const dynLights = new THREE.Points(dynGeo, dynMat);
 	dynLights.frustumCulled = false; dynLights.renderOrder = 6; dynLights.name = 'papiLights';
 	root.add(dynLights);
@@ -834,7 +839,7 @@ void main(){
 		uniforms: cloudUniforms,
 		vertexShader: `
 uniform vec3 uCam; uniform float uWrap;
-varying vec2 vUv; varying float vShade; varying float vDist; varying vec3 vWorld; varying float vNear;
+varying vec2 vUv; varying float vShade; varying float vDist; varying vec3 vWorld; varying float vNear; varying float vFragD;
 void main(){
 	vec3 c = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	vec2 rel = c.xz - uCam.xz;
@@ -846,6 +851,7 @@ void main(){
 	vec2 pr = mat2(cos(ang), -sin(ang), sin(ang), cos(ang)) * position.xy;
 	vec4 mv = mvC + vec4(position.xy * sc * vec2(1.0, 0.62), 0.0, 0.0);
 	gl_Position = projectionMatrix * mv;
+	vFragD = length(mv.xyz);
 	vUv = pr + 0.5;
 	vShade = instanceColor.r;
 	vDist = -mvC.z;
@@ -854,10 +860,11 @@ void main(){
 }`,
 		fragmentShader: `
 uniform sampler2D map; uniform vec3 uSunDir, uSunCol, uAmb, uFogColor, uCam; uniform float uFogD, uOpacity;
-varying vec2 vUv; varying float vShade; varying float vDist; varying vec3 vWorld; varying float vNear;
+varying vec2 vUv; varying float vShade; varying float vDist; varying vec3 vWorld; varying float vNear; varying float vFragD;
 void main(){
+	if (vFragD < 1.0) discard; // never inside the pilot's 1 m bubble
 	vec4 t = texture2D(map, vUv);
-	float a = t.a * uOpacity * vNear;
+	float a = t.a * uOpacity * vNear * smoothstep(1.0, 4.0, vFragD);
 	if (a < 0.01) discard;
 	vec3 vdir = normalize(vWorld - cameraPosition);
 	float fwd = pow(max(dot(vdir, uSunDir), 0.0), 6.0);
@@ -920,13 +927,13 @@ void main(){
 	const deckUniforms = { map: { value: deckTex }, uCol: { value: new THREE.Color(0.6, 0.62, 0.65) }, uFogColor: { value: new THREE.Color() }, uFogD: { value: 1e-4 }, uOff: { value: new THREE.Vector2() } };
 	const deckMat = new THREE.ShaderMaterial({
 		uniforms: deckUniforms,
-		vertexShader: `uniform vec2 uOff; varying vec2 vUv; varying float vD; varying float vR;
-void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vUv = w.xz / 4000.0; vR = length(position.xz) / 40000.0; vec4 mv = viewMatrix * w; vD = length(mv.xyz); gl_Position = projectionMatrix * mv; }`,
-		fragmentShader: `uniform sampler2D map; uniform vec3 uCol, uFogColor; uniform float uFogD; varying vec2 vUv; varying float vD; varying float vR;
-void main(){ float n = texture2D(map, vUv).r * 0.6 + texture2D(map, vUv * 3.7 + 0.3).r * 0.4;
+		vertexShader: `uniform vec2 uOff; varying vec2 vUv; varying float vD; varying float vR; varying vec3 vW;
+void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vUv = w.xz / 4000.0; vR = length(position.xz) / 40000.0; vec4 mv = viewMatrix * w; vD = length(mv.xyz); gl_Position = projectionMatrix * mv; }`,
+		fragmentShader: `uniform sampler2D map; uniform vec3 uCol, uFogColor; uniform float uFogD; varying vec2 vUv; varying float vD; varying float vR; varying vec3 vW;
+void main(){ float cd = length(vW - cameraPosition); if (cd < 1.0) discard; float n = texture2D(map, vUv).r * 0.6 + texture2D(map, vUv * 3.7 + 0.3).r * 0.4;
 	vec3 col = uCol * (0.7 + 0.6 * n);
 	float fd = uFogD * vD * 0.6; col = mix(uFogColor, col, exp(-fd * fd));
-	float a = smoothstep(0.25, 0.55, n + 0.25) * (1.0 - smoothstep(0.8, 1.0, vR));
+	float a = smoothstep(0.25, 0.55, n + 0.25) * (1.0 - smoothstep(0.8, 1.0, vR)) * smoothstep(1.0, 4.0, cd);
 	gl_FragColor = vec4(col, a);
 	#include <tonemapping_fragment>
 	#include <colorspace_fragment>
@@ -955,9 +962,9 @@ void main(){ float n = texture2D(map, vUv).r * 0.6 + texture2D(map, vUv * 3.7 + 
 void main(){ vec3 q = position + vec3(uTime * 1.2, -uTime * 9.0, 0.0);
 	q = mod(q - uCam + 30.0, 60.0) - 30.0 + uCam;
 	q += vec3(0.08, 0.7, 0.0) * aEnd;
-	vA = 1.0 - aEnd * 0.8;
+	vA = (1.0 - aEnd * 0.8) * smoothstep(1.0, 2.5, length(q - cameraPosition)); // no streaks within 1 m of the eyes
 	gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0); }`,
-			fragmentShader: `uniform vec3 uCol; varying float vA; void main(){ gl_FragColor = vec4(uCol, 0.35 * vA); }`,
+			fragmentShader: `uniform vec3 uCol; varying float vA; void main(){ if (vA < 0.01) discard; gl_FragColor = vec4(uCol, 0.35 * vA); }`,
 			transparent: true, depthWrite: false, fog: false,
 		});
 		const l = new THREE.LineSegments(g, m);
@@ -995,14 +1002,19 @@ void main(){ vec3 q = position + vec3(uTime * 1.2, -uTime * 9.0, 0.0);
 		}
 		const day = smooth(-4, 8, el);
 		const low = 1 - smooth(3, 30, el);
-		sunCol.setRGB(1.0, lerp(0.96, 0.62, low), lerp(0.9, 0.38, low));
+		// warm golden low sun (morning/evening), near-white at midday
+		sunCol.setRGB(1.0, lerp(0.97, 0.58, low), lerp(0.92, 0.3, low));
 		sun.color.copy(sunCol);
-		sun.intensity = 3.2 * day * w.sunK;
-		hemi.color.setRGB(lerp(0.75, 0.75, w.gray), lerp(0.84, 0.77, w.gray), 1.0 * (1 - w.gray * 0.2));
-		hemi.groundColor.setRGB(0.28, 0.3, 0.2);
-		if (day < 0.5) hemi.color.setRGB(0.35, 0.42, 0.65); // moonlit blue
-		hemi.intensity = 0.14 + 0.36 * day;
-		envGround.material.color.setRGB(0.05 * day + 0.005, 0.07 * day + 0.006, 0.035 * day + 0.004);
+		// tuned for ACES exposure 0.6: strong key, slightly softer when the sun is low
+		sun.intensity = 3.8 * day * w.sunK * (1 - 0.25 * low);
+		// sky fill (blue above, warm green-brown bounce below); grey + brighter fill under cloud
+		const skyR = lerp(0.62, 0.78, w.gray), skyG = lerp(0.74, 0.8, w.gray), skyB = lerp(1.0, 0.84, w.gray);
+		const nb = 1 - smooth(0.25, 0.75, day); // blend to moonlit blue at night
+		hemi.color.setRGB(lerp(skyR, 0.35, nb), lerp(skyG, 0.42, nb), lerp(skyB, 0.65, nb));
+		hemi.groundColor.setRGB(lerp(0.34, 0.12, nb), lerp(0.3, 0.13, nb), lerp(0.2, 0.16, nb));
+		hemi.intensity = (0.3 + 0.75 * day) * (1 + 0.35 * w.gray); // keeps cockpit interiors readable
+		moon.intensity = 0.45 * (1 - day) * (1 - 0.6 * w.gray);
+		envGround.material.color.setRGB(0.05 * day + 0.012, 0.07 * day + 0.014, 0.035 * day + 0.018);
 
 		const xrOn = renderer.xr.enabled;
 		renderer.xr.enabled = false;
@@ -1050,9 +1062,9 @@ void main(){ vec3 q = position + vec3(uTime * 1.2, -uTime * 9.0, 0.0);
 		deckUniforms.uCol.value.setRGB(1, 1, 1).multiplyScalar((0.05 + 0.75 * day) * (weather === 'rain' ? 0.55 : 0.85));
 		rainUniforms.uCol.value.setRGB(0.55, 0.6, 0.65).multiplyScalar(0.3 + 0.7 * day);
 		const night = 1 - day;
-		staticLightsMat.uniforms.uIntensity.value = lerp(weather === 'clear' || weather === 'scattered' ? 0.35 : 0.9, 2.4, night);
+		staticLightsMat.uniforms.uIntensity.value = lerp(weather === 'clear' || weather === 'scattered' ? 0.45 : 1.1, 3.4, night);
 		staticLightsMat.uniforms.uFogD.value = fogDensity;
-		dynMat.uniforms.uIntensity.value = lerp(1.6, 2.0, night);
+		dynMat.uniforms.uIntensity.value = lerp(1.8, 2.8, night);
 		dynMat.uniforms.uFogD.value = fogDensity;
 		cityMat.emissiveIntensity = night * 1.4;
 		deck.visible = w.deck; deck.position.y = w.deckY;
