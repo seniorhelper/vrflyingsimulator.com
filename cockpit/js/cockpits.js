@@ -225,8 +225,8 @@ export function buildCockpit(id, ctx = {}) {
     ga_single: { panel: '#2c2e31', frame: '#b8b0a0', seat: 'leather', seatCol: '#4a3d33', floor: '#2d2b29', ext: '#f1efe9' },
     ga_stick: { panel: '#2a2a2a', frame: '#e9b812', seat: 'fabric', seatCol: '#5a3a26', floor: '#3a3631', ext: '#f2bf10' },
     ga_twin: { panel: '#2a2c2f', frame: '#c9c2b4', seat: 'leather', seatCol: '#6b5a48', floor: '#2b2a28', ext: '#f3f2ee' },
-    boeing: { panel: '#5f6468', frame: '#9a9d9e', seat: 'leather', seatCol: '#2f3236', floor: '#33363a', ext: '#e9eaeb' },
-    airbus: { panel: '#5a6670', frame: '#a7adb1', seat: 'fabric', seatCol: '#3a4149', floor: '#3a3f45', ext: '#e9eaeb' },
+    boeing: { panel: '#7c8183', frame: '#a3a7a8', seat: 'leather', seatCol: '#2f3236', floor: '#33363a', ext: '#e9eaeb' },
+    airbus: { panel: '#8797a3', frame: '#b3bcc2', seat: 'fabric', seatCol: '#3a4149', floor: '#3a3f45', ext: '#e9eaeb' },
     fighter_side: { panel: '#3d4247', frame: '#3d4247', seat: 'fabric', seatCol: '#4b5134', floor: '#25282b', ext: '#8e959b' },
     fighter_center: { panel: '#3d4247', frame: '#3d4247', seat: 'fabric', seatCol: '#4b5134', floor: '#25282b', ext: '#7f878d' },
     bomber: { panel: '#3d4247', frame: '#33383c', seat: 'fabric', seatCol: '#454a35', floor: '#222528', ext: '#5d6266' }
@@ -815,7 +815,7 @@ export function buildCockpit(id, ctx = {}) {
   function airliner(kind) {
     const ab = kind === 'a320';
     const big = kind === 'b747' || kind === 'b777';
-    const sp = big ? 0.82 : 0.76; // seat spacing
+    const sp = big ? 1.2 : 1.06; // seat spacing (v2: real captain offset 0.53 m narrowbody / 0.60 m widebody from centerline)
     const cx = sp / 2;          // pedestal centerline
     const xL = -0.56, xR = sp + 0.56;
     const pz = -0.8;            // main panel face
@@ -833,8 +833,33 @@ export function buildCockpit(id, ctx = {}) {
       S.add('frame', rbox(0.07, 0.06, 1.2, 0.02), x, -0.19, -0.1); // sill
       S.add('canopy', plane(1.0, 0.42), x + s * 0.01, 0.06, 0.06, 0, PI / 2);
     }
-    // tiller on captain side console
-    S.add('alu', cyl(0.035, 0.035, 0.02, 20), xL + 0.13, -0.43, -0.42);
+    // ---- enclosed flight deck (v2): no open air around the panel, like sitting in a real nose section
+    for (const [x, s] of [[xL, 1], [xR, -1]]) {
+      S.add('frame', rbox(0.06, 0.3, 2.0, 0.02), x, -0.3, -0.1);                   // seal sidewall up to the window sill
+      S.add('frame', rbox(0.06, 0.62, 0.62, 0.02), x - s * 0.01, 0.14, 0.64);      // solid aft wall behind the last window
+      S.add('frame', rbox(0.04, 0.05, 1.3, 0.015), x + s * 0.03, -0.205, -0.1);    // window sill trim
+      S.add('black', rbox(0.02, 0.02, 0.9, 0.006), x + s * 0.045, -0.17, -0.12);   // window seal (rubber)
+      S.add('rubber', rbox(0.025, 0.04, 0.16, 0.01), x + s * 0.05, -0.12, -0.18);  // sliding-window handle
+      S.add('frame', rbox(0.05, 0.36, 0.05, 0.015), x + s * 0.02, 0.62, -0.1, 0, 0, s * 0.55); // eyebrow/roof curve
+    }
+    S.add('frame', box(xR - xL + 0.1, 0.04, 1.75), cx, 0.86, 0.22);               // roof / headliner
+    S.add('frame', box(xR - xL, 0.4, 0.04), cx, 0.66, -0.66, -0.35);              // header above windshield to roof
+    S.add('panel', rbox(0.5, 0.06, 0.45, 0.012), cx, 0.8, 0.55);                  // aft overhead (circuit breakers)
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 16; i++) S.add('black', cyl(0.004, 0.004, 0.01, 8), cx - 0.2 + i * 0.027, 0.765, 0.38 + r * 0.05);
+    // forward footwell bulkhead + knee panels: closes the hole under the main panel
+    S.add('frame', box(xR - xL, 0.55, 0.04), cx, -0.8, -1.2);
+    S.add('panel', box(xR - xL - 0.12, 0.2, 0.04), cx, -0.66, -0.86, 0.35);
+    // aft bulkhead with flight-deck door, peephole and jump seat
+    S.add('frame', box(xR - xL, 1.95, 0.05), cx, -0.1, 1.0);
+    S.add('panel', rbox(0.72, 1.8, 0.04, 0.01), cx, -0.15, 0.97);
+    S.add('alu', box(0.04, 0.12, 0.03), cx + 0.28, -0.15, 0.94); S.add('black', cyl(0.008, 0.008, 0.01, 12), cx, 0.18, 0.95, PI / 2);
+    S.add('seat', rbox(0.4, 0.06, 0.3, 0.02), cx, -0.55, 0.8);
+    // nose skin seen below the windshield sill (stops ground showing through)
+    {
+      const pts = []; for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push(new THREE.Vector2(Math.max(0.001, 1.02 * Math.sqrt(1 - t * t)), -t * 2.6)); }
+      const lg = new THREE.LatheGeometry(pts, 36); lg.rotateX(PI / 2); lg.scale(1, 0.85, 1);
+      S.add('ext', lg, cx, -0.98, -0.98);
+    }
     S.add('black', cyl(0.012, 0.012, 0.05, 12), xL + 0.13 + 0.025, -0.4, -0.42);
     lab(S, 'NOSE WHEEL STEERING', xL + 0.13, -0.439, -0.33, 0.008, { rx: -PI / 2 });
     // windshield frames: 2 panes per pilot + center post
@@ -1343,6 +1368,10 @@ export function buildCockpit(id, ctx = {}) {
     else if (k === 'ext' || k === 'black' || k === 'knurl') m.envMapIntensity = 1.2;
     else if (k === 'labels') { m.emissiveIntensity = 0.65; m.envMapIntensity = 0.6; }
     else if (k.startsWith('light_')) m.envMapIntensity = 0.8;
+    // v2 cabin occlusion: interior surfaces only see a slice of the sky, so the cockpit reads darker than
+    // the outside world and the sun through the windows does the shaping (cheap stand-in for baked GI)
+    else if (k === 'panel' || k === 'frame' || k === 'floor' || k === 'seat' || k === 'antiglare' || k === 'olive' || k === 'rubber' || k === 'white')
+      m.envMapIntensity = (fam === 'ga_stick') ? 0.55 : (fam.startsWith('fighter') ? 0.6 : 0.38);
   }
   {
     const wide = fam === 'boeing' || fam === 'airbus' || fam === 'bomber';

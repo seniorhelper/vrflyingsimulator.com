@@ -729,11 +729,10 @@ export function createInstruments(id) {
   function update(state, inputs, dt = 1 / 72) {
     if (!state) return;
     if (state.runway && !nav.runway) nav.runway = state.runway;
-    let drawn = 0;
-    for (const j of jobs) {
-      j.t += dt;
-      if (j.t >= 1 / j.hz && drawn < 2) { j.t = 0; draw(j, state); drawn++; } // max two canvases per frame
-    }
+    for (const j of jobs) j.t += dt;
+    // most-overdue first, max two canvases per frame (fair: no screen starves on slow frames)
+    const due = jobs.filter(j => j.t >= 1 / j.hz).sort((a, b) => b.t * b.hz - a.t * a.hz);
+    for (let i = 0; i < Math.min(2, due.length); i++) { due[i].t = 0; draw(due[i], state); }
   }
   function redrawAll(state) { for (const j of jobs) { draw(j, state); j.t = 0; } }
   return {
